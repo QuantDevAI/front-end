@@ -15,37 +15,86 @@ const PIPOCAI_ROUTES = {
   sendMessage: '/pipocai/conversation/messages',
 } as const;
 
+const PIPOCAI_AI_URL = process.env.EXPO_PUBLIC_PIPOCAI_AI_URL ?? 'http://127.0.0.1:8000';
+
+
 export const pipocaiService = {
   routes: PIPOCAI_ROUTES,
 
   async getConversation(): Promise<PipocaiConversationPayload> {
+    // try {
+    //   const response = await api.get<ApiEnvelope<PipocaiConversationPayload>>(
+    //     PIPOCAI_ROUTES.conversation,
+    //   );
+    //   return requireApiData(
+    //     response.data,
+    //     'Resposta inválida ao carregar conversa do Pipocai. Tente novamente em instantes.',
+    //   );
+    // } catch (error: unknown) {
+    //   throw normalizeServiceError(error, 'Não foi possível carregar a conversa com o Pipocai.');
+    // }
+    return {
+      messages: [],
+      suggestedPrompts: [
+        'Me recomende um filme de ficção científica',
+        'Quero um suspense com nota alta',
+        'Sugira uma comédia para assistir',
+        'Quero um filme de até duas horas',
+      ],
+    };
+  },
+
+
+  async sendMessage(
+    request: SendPipocaiMessageRequest,
+  ): Promise<PipocaiConversationPayload> {
+    const baseUrl = process.env.EXPO_PUBLIC_PIPOCAI_AI_URL;
+
+    if (!baseUrl) {
+      throw new Error('URL do serviço Python não configurada.');
+    }
+
     try {
-      const response = await api.get<ApiEnvelope<PipocaiConversationPayload>>(
-        PIPOCAI_ROUTES.conversation,
+      const response = await fetch(
+        `${baseUrl.replace(/\/$/, '')}/pipocai/conversation/messages`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(request),
+        },
       );
-      return requireApiData(
-        response.data,
-        'Resposta inválida ao carregar conversa do Pipocai. Tente novamente em instantes.',
-      );
+
+      const body = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          body?.detail ??
+          body?.error?.message ??
+          `Erro ao conversar com o Pipocai (HTTP ${response.status}).`,
+        );
+      }
+
+      const payload = body?.data ?? body;
+
+      if (
+        !Array.isArray(payload?.messages) ||
+        !Array.isArray(payload?.suggestedPrompts)
+      ) {
+        throw new Error('Resposta inválida do serviço Python do Pipocai.');
+      }
+
+      return payload as PipocaiConversationPayload;
     } catch (error: unknown) {
-      throw normalizeServiceError(error, 'Não foi possível carregar a conversa com o Pipocai.');
+      if (error instanceof Error) {
+        throw error;
+      }
+
+      throw new Error('Não foi possível conversar com o Pipocai.');
     }
   },
 
-  async sendMessage(request: SendPipocaiMessageRequest): Promise<PipocaiConversationPayload> {
-    try {
-      const response = await api.post<ApiEnvelope<PipocaiConversationPayload>>(
-        PIPOCAI_ROUTES.sendMessage,
-        request,
-      );
-      return requireApiData(
-        response.data,
-        'Resposta inválida ao enviar mensagem para o Pipocai. Tente novamente em instantes.',
-      );
-    } catch (error: unknown) {
-      throw normalizeServiceError(error, 'Não foi possível enviar sua mensagem para o Pipocai.');
-    }
-  },
 
   async getMemories(): Promise<PipocaiMemoryEntry[]> {
     try {
