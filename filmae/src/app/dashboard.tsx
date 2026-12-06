@@ -6,6 +6,9 @@ import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { formatRating } from '@/utils/dashboard';
+import type { DashboardKpis } from '@/types/dashboard';
+import { genreColor, kpiColor, ratingColor } from '@/utils/intensity';
 
 function formatMinutesAsHours(totalMinutes: number) {
   const hours = Math.floor(totalMinutes / 60);
@@ -16,14 +19,6 @@ function formatMinutesAsHours(totalMinutes: number) {
   }
 
   return `${hours}h ${minutes.toString().padStart(2, '0')}min`;
-}
-
-function formatIsoDate(dateIso: string) {
-  return new Date(dateIso).toLocaleDateString('pt-BR', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
 }
 
 export default function DashboardScreen() {
@@ -61,27 +56,30 @@ export default function DashboardScreen() {
   }, [loadDashboard]);
 
   const overviewCards = useMemo(() => {
+    const kpis = dashboardData?.kpis;
+
+    const card = (
+      label: string,
+      key: keyof DashboardKpis,
+      format: (value: number) => string = String,
+    ) => {
+      const value = kpis?.[key] ?? 0;
+
+      return { color: kpiColor(key, value), label, value: format(value) };
+    };
+
     return [
-      {
-        label: 'Filmes assistidos',
-        value: String(dashboardData?.kpis.watchedCount ?? 0),
-      },
-      {
-        label: 'Filmes avaliados',
-        value: String(dashboardData?.kpis.ratedCount ?? 0),
-      },
-      {
-        label: 'Favoritos',
-        value: String(dashboardData?.kpis.favoriteCount ?? 0),
-      },
-      {
-        label: 'Na watchlist',
-        value: String(dashboardData?.kpis.watchlistCount ?? 0),
-      },
+      card('Filmes assistidos', 'watchedCount'),
+      card('Tempo assistido', 'totalMinutesWatched', formatMinutesAsHours),
+      card('Favoritos', 'favoriteCount'),
+      card('Quero rever', 'rewatchCount'),
+      card('Filmes avaliados', 'ratedCount'),
+      card('Na watchlist', 'watchlistCount'),
     ];
   }, [dashboardData]);
   const topGenres = dashboardData?.topGenres ?? [];
-  const historyPreview = dashboardData?.historyPreview ?? [];
+  const maxGenreCount = Math.max(0, ...topGenres.map((genre) => genre.count));
+  const topRated = dashboardData?.topRated ?? [];
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -131,18 +129,11 @@ export default function DashboardScreen() {
               <View style={styles.kpiGrid}>
                 {overviewCards.map((card) => (
                   <View key={card.label} style={styles.kpiCard}>
-                    <Text style={styles.kpiValue}>{card.value}</Text>
+                    <Text style={[styles.kpiValue, { color: card.color }]}>{card.value}</Text>
                     <Text style={styles.kpiLabel}>{card.label}</Text>
                   </View>
                 ))}
               </View>
-              <Text style={styles.helpText}>
-                Tempo assistido:{' '}
-                {formatMinutesAsHours(dashboardData?.kpis.totalMinutesWatched ?? 0)}
-              </Text>
-              <Text style={styles.helpText}>
-                Reassistir: {dashboardData?.kpis.rewatchCount ?? 0}
-              </Text>
             </View>
 
             <View style={styles.card}>
@@ -151,7 +142,11 @@ export default function DashboardScreen() {
                 topGenres.map((genre) => (
                   <View key={genre.genre} style={styles.genreRow}>
                     <Text style={styles.genreName}>{genre.genre}</Text>
-                    <Text style={styles.genreCount}>{genre.count}</Text>
+                    <Text
+                      style={[styles.genreCount, { color: genreColor(genre.count, maxGenreCount) }]}
+                    >
+                      {genre.count}
+                    </Text>
                   </View>
                 ))
               ) : (
@@ -160,45 +155,35 @@ export default function DashboardScreen() {
             </View>
 
             <View style={styles.card}>
-              <View style={styles.sectionHeader}>
-                <Text style={styles.sectionTitle}>Histórico recente</Text>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => router.push('/historico')}
-                  style={({ pressed }) => pressed && styles.pressed}
-                >
-                  <Text style={styles.sectionAction}>Ver tudo</Text>
-                </Pressable>
-              </View>
+              <Text style={styles.sectionTitle}>Top 10 por avaliação</Text>
 
-              {historyPreview.length ? (
-                historyPreview.map((entry, index) => (
+              {topRated.length ? (
+                topRated.map((movie, index) => (
                   <Pressable
-                    key={`${entry.movieId}-${entry.watchedAt}-${index}`}
+                    key={movie.movieId}
                     accessibilityRole="button"
                     onPress={() =>
                       router.push({
                         pathname: '/filme/[id]',
-                        params: { id: entry.movieId },
+                        params: { id: movie.movieId },
                       })
                     }
                     style={({ pressed }) => [styles.historyItem, pressed && styles.pressed]}
                   >
+                    <Text style={styles.rankNumber}>{index + 1}</Text>
                     <View style={styles.historyText}>
-                      <Text style={styles.historyTitle}>{entry.title}</Text>
-                      <Text style={styles.historyMeta}>
-                        {entry.year} • {formatIsoDate(entry.watchedAt)}
-                      </Text>
+                      <Text style={styles.historyTitle}>{movie.title}</Text>
+                      {movie.year !== null ? (
+                        <Text style={styles.historyMeta}>{movie.year}</Text>
+                      ) : null}
                     </View>
-                    <Text style={styles.historyRating}>
-                      {entry.rating === null ? 'Sem nota' : `${entry.rating}/5`}
+                    <Text style={[styles.historyRating, { color: ratingColor(movie.rating) }]}>
+                      {formatRating(movie.rating)}
                     </Text>
                   </Pressable>
                 ))
               ) : (
-                <Text style={styles.helpText}>
-                  Você ainda não tem filmes assistidos registrados.
-                </Text>
+                <Text style={styles.helpText}>Você ainda não avaliou nenhum filme.</Text>
               )}
             </View>
           </ScrollView>
@@ -398,6 +383,13 @@ const styles = StyleSheet.create({
     color: theme.colors.rating,
     fontSize: theme.fontSizes.small,
     fontWeight: theme.fontWeights.semiBold,
+  },
+  rankNumber: {
+    width: 20,
+    textAlign: 'center',
+    color: theme.colors.creamMuted,
+    fontSize: theme.fontSizes.small,
+    fontWeight: theme.fontWeights.bold,
   },
   pressed: {
     opacity: theme.opacity.pressed,

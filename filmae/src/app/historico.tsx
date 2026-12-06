@@ -6,14 +6,7 @@ import { router } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-
-function formatIsoDate(dateIso: string) {
-  return new Date(dateIso).toLocaleDateString('pt-BR', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
-}
+import { formatHistoryMeta, formatRating } from '@/utils/dashboard';
 
 export default function HistoryScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -103,13 +96,9 @@ export default function HistoryScreen() {
               >
                 <View style={styles.historyMain}>
                   <Text style={styles.historyTitle}>{entry.title}</Text>
-                  <Text style={styles.historyMeta}>
-                    {entry.year} • visto em {formatIsoDate(entry.watchedAt)}
-                  </Text>
+                  <Text style={styles.historyMeta}>{formatHistoryMeta(entry, 'visto em ')}</Text>
                 </View>
-                <Text style={styles.historyRating}>
-                  {entry.rating === null ? 'Sem nota' : `${entry.rating}/5`}
-                </Text>
+                <Text style={styles.historyRating}>{formatRating(entry.rating)}</Text>
               </Pressable>
             ))}
           </ScrollView>

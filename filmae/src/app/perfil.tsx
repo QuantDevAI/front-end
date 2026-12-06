@@ -8,6 +8,7 @@ import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -19,6 +20,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useProfilePhoto } from '@/hooks/useProfilePhoto';
 import { showProfilePhotoMenu } from '@/services/profile-photo.service';
 import { Image } from 'expo-image';
+import { formatHistoryMeta, formatIsoDate, formatRating } from '@/utils/dashboard';
+import { authService } from '@/services/auth.service';
 
 function formatMinutesAsHours(totalMinutes: number) {
   const hours = Math.floor(totalMinutes / 60);
@@ -29,14 +32,6 @@ function formatMinutesAsHours(totalMinutes: number) {
   }
 
   return `${hours}h ${minutes.toString().padStart(2, '0')}min`;
-}
-
-function formatIsoDate(dateIso: string) {
-  return new Date(dateIso).toLocaleDateString('pt-BR', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
 }
 
 export default function ProfileScreen() {
@@ -163,6 +158,23 @@ export default function ProfileScreen() {
   const createdAt = profileData?.user.createdAt;
   const dashboardTopGenres = dashboardData?.topGenres ?? [];
   const historyPreview = dashboardData?.historyPreview ?? [];
+
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+
+  const handleLogout = useCallback(() => {
+    Alert.alert('Sair da conta', 'Tem certeza de que deseja sair?', [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Sair',
+        style: 'destructive',
+        onPress: async () => {
+          setIsLoggingOut(true);
+          await authService.logout();
+          router.replace('/onboarding');
+        },
+      },
+    ]);
+  }, []);
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -397,6 +409,17 @@ export default function ProfileScreen() {
                 <Text style={styles.shortcutText}>Registrar filme assistido</Text>
                 <MaterialIcons color={theme.colors.creamMuted} name="chevron-right" size={18} />
               </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={isLoggingOut}
+                onPress={handleLogout}
+                style={({ pressed }) => [styles.shortcutButton, pressed && styles.pressed]}
+              >
+                <MaterialIcons color={theme.colors.danger} name="logout" size={18} />
+                <Text style={[styles.shortcutText, styles.logoutText]}>
+                  {isLoggingOut ? 'Saindo...' : 'Sair da conta'}
+                </Text>
+              </Pressable>
             </View>
 
             <View style={styles.card}>
@@ -417,12 +440,10 @@ export default function ProfileScreen() {
                     <View style={styles.historyRowText}>
                       <Text style={styles.historyTitle}>{entry.title}</Text>
                       <Text style={styles.historyMeta}>
-                        {entry.year} • visto em {formatIsoDate(entry.watchedAt)}
+                        {formatHistoryMeta(entry, 'visto em ')}
                       </Text>
                     </View>
-                    <Text style={styles.historyRating}>
-                      {entry.rating === null ? 'Sem nota' : `${entry.rating}/5`}
-                    </Text>
+                    <Text style={styles.historyRating}>{formatRating(entry.rating)}</Text>
                   </Pressable>
                 ))
               ) : (
@@ -654,6 +675,9 @@ const styles = StyleSheet.create({
     flex: 1,
     color: theme.colors.text,
     fontSize: theme.fontSizes.small,
+  },
+  logoutText: {
+    color: theme.colors.danger,
   },
   historyRow: {
     borderRadius: theme.radii.md,
