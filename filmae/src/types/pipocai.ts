@@ -8,6 +8,10 @@ export type PipocaiRecommendation = {
   year: number;
 };
 
+export type PipocaiGenreRecommendationRequest = {
+  genres: string[];
+};
+
 export type PipocaiMessage = {
   createdAt: string;
   id: string;

@@ -1,10 +1,16 @@
 import { MoviePosterTile } from '@/components/movie/MoviePosterTile';
 import { AppBottomNav } from '@/components/navigation/AppBottomNav';
+import { useProfilePhoto } from '@/hooks/useProfilePhoto';
+import { dashboardService } from '@/services/dashboard.service';
 import { homeService } from '@/services/home.service';
+import { pipocaiService } from '@/services/pipocai.service';
 import { theme } from '@/theme';
+import type { DashboardGenreInsight } from '@/types/dashboard';
+import type { PipocaiRecommendation } from '@/types/pipocai';
 import { formatRuntimeMinutes } from '@/utils/movies';
 import { MaterialIcons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { Image } from 'expo-image';
+import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -16,8 +22,53 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useProfilePhoto } from '@/hooks/useProfilePhoto';
-import { Image } from 'expo-image';
+
+function AiRecommendationBadge() {
+  return (
+    <View style={styles.aiBadge}>
+      <MaterialIcons color={theme.colors.primary} name="auto-awesome" size={14} />
+      <Text style={styles.aiBadgeText}>Recomendação por IA</Text>
+    </View>
+  );
+}
+
+function getMostWatchedGenreNames(genres: DashboardGenreInsight[]): string[] {
+  return [...genres]
+    .sort((first, second) => second.count - first.count)
+    .slice(0, 2)
+    .map(({ genre }) => genre);
+}
+
+function RerollButton({
+  disabled,
+  isLoading,
+  onPress,
+}: {
+  disabled: boolean;
+  isLoading: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityLabel={isLoading ? 'Buscando outra recomendação' : 'Rerolar filme'}
+      accessibilityRole="button"
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.rerollButton,
+        pressed && styles.pressed,
+        disabled && styles.rerollButtonDisabled,
+      ]}
+    >
+      {isLoading ? (
+        <ActivityIndicator color={theme.colors.primary} size="small" />
+      ) : (
+        <MaterialIcons color={theme.colors.primary} name="refresh" size={17} />
+      )}
+      <Text style={styles.rerollButtonText}>{isLoading ? 'Buscando...' : 'Rerolar filme'}</Text>
+    </Pressable>
+  );
+}
 
 export default function HomeScreen() {
   const { width } = useWindowDimensions();
@@ -26,6 +77,14 @@ export default function HomeScreen() {
   const [homeData, setHomeData] = useState<Awaited<ReturnType<typeof homeService.getHome>> | null>(
     null,
   );
+  const [topGenres, setTopGenres] = useState<DashboardGenreInsight[]>([]);
+  const favoriteRecommendationState = useState<PipocaiRecommendation | null>(null);
+  const setFavoriteRecommendation = favoriteRecommendationState[1];
+  const favoriteRecommendation = favoriteRecommendationState[0];
+  const [unexpectedRecommendation, setUnexpectedRecommendation] =
+    useState<PipocaiRecommendation | null>(null);
+  const [isRerollingFavorite, setIsRerollingFavorite] = useState(false);
+  const [isRerollingOutsideBubble, setIsRerollingOutsideBubble] = useState(false);
   const userName = homeData?.user.name?.trim() || 'Cinéfilo';
   const photoUri = useProfilePhoto(homeData?.user.id);
 
@@ -77,6 +136,148 @@ export default function HomeScreen() {
     router.push('/perfil');
   }
 
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+
+      const loadDashboardGenres = async () => {
+        try {
+          const dashboard = await dashboardService.getDashboard();
+          if (!active) {
+            return;
+          }
+
+          setTopGenres(dashboard.topGenres);
+        } catch (error: unknown) {
+          if (!active) {
+            return;
+          }
+
+          const message =
+            error instanceof Error
+              ? error.message
+              : 'Não foi possível carregar os gêneros da dashboard.';
+          setErrorMessage(message);
+        }
+      };
+
+      void loadDashboardGenres();
+
+      return () => {
+        active = false;
+      };
+    }, []),
+  );
+
+  useEffect(() => {
+    if (topGenres.length === 0) {
+      setFavoriteRecommendation(null);
+      return;
+    }
+
+    let active = true;
+
+    const favoriteGenres = getMostWatchedGenreNames(topGenres);
+
+    pipocaiService
+      .getFavoriteRecommendation({ genres: favoriteGenres })
+      .then((recommendation) => {
+        if (active) {
+          setFavoriteRecommendation(recommendation);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!active) {
+          return;
+        }
+
+        const message =
+          error instanceof Error
+            ? error.message
+            : 'Não foi possível carregar a recomendação do Pipocai.';
+        setErrorMessage(message);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [setFavoriteRecommendation, topGenres]);
+
+  useEffect(() => {
+    if (topGenres.length === 0) {
+      setUnexpectedRecommendation(null);
+      return;
+    }
+
+    let active = true;
+    const genres = getMostWatchedGenreNames(topGenres);
+
+    pipocaiService
+      .getUnexpectedRecommendation({ genres })
+      .then((recommendation) => {
+        if (active) {
+          setUnexpectedRecommendation(recommendation);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!active) {
+          return;
+        }
+
+        const message =
+          error instanceof Error
+            ? error.message
+            : 'Não foi possível carregar a recomendação fora da curva do Pipocai.';
+        setErrorMessage(message);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [topGenres]);
+
+  const rerollFavoriteRecommendation = useCallback(async () => {
+    const genres = getMostWatchedGenreNames(topGenres);
+    if (genres.length === 0 || isRerollingFavorite) {
+      return;
+    }
+
+    setIsRerollingFavorite(true);
+    try {
+      const recommendation = await pipocaiService.getFavoriteRecommendation({ genres });
+      setFavoriteRecommendation(recommendation);
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Não foi possível carregar outra recomendação do Pipocai.';
+      setErrorMessage(message);
+    } finally {
+      setIsRerollingFavorite(false);
+    }
+  }, [isRerollingFavorite, setFavoriteRecommendation, topGenres]);
+
+  const rerollOutsideBubbleMovie = useCallback(async () => {
+    if (isRerollingOutsideBubble) {
+      return;
+    }
+
+    setIsRerollingOutsideBubble(true);
+    try {
+      const genres = getMostWatchedGenreNames(topGenres);
+      const recommendation = await pipocaiService.getUnexpectedRecommendation({ genres });
+      setUnexpectedRecommendation(recommendation);
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Não foi possível carregar outra recomendação fora da curva.';
+      setErrorMessage(message);
+    } finally {
+      setIsRerollingOutsideBubble(false);
+    }
+  }, [isRerollingOutsideBubble, topGenres]);
+
   useEffect(() => {
     const timer = setTimeout(() => {
       void loadHome();
@@ -85,6 +286,8 @@ export default function HomeScreen() {
     return () => {
       clearTimeout(timer);
     };
+
+    console.log("loading home")
   }, [loadHome]);
 
   return (
@@ -107,7 +310,9 @@ export default function HomeScreen() {
                 </Text>
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => void loadHome()}
+                  onPress={() => {
+                    void loadHome();
+                  }}
                   style={({ pressed }) => [styles.retryButton, pressed && styles.pressed]}
                 >
                   <Text style={styles.retryButtonText}>Atualizar</Text>
@@ -169,7 +374,23 @@ export default function HomeScreen() {
                 </Pressable>
               </View>
 
-              {homeData?.dailyMovie ? (
+              {favoriteRecommendation ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => openMovieDetails(favoriteRecommendation.movieId)}
+                  style={({ pressed }) => [styles.dailyCard, pressed && styles.pressed]}
+                >
+                  <View style={styles.dailyTextContent}>
+                    <AiRecommendationBadge />
+                    <Text style={styles.compatibilityBadge}>
+                      {favoriteRecommendation.compatibilityScore}% a sua cara
+                    </Text>
+                    <Text style={styles.dailyTitle}>{favoriteRecommendation.title}</Text>
+                    <Text style={styles.dailyMeta}>{favoriteRecommendation.year}</Text>
+                    <Text style={styles.dailyReason}>{favoriteRecommendation.reason}</Text>
+                  </View>
+                </Pressable>
+              ) : homeData?.dailyMovie ? (
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => openMovieDetails(homeData.dailyMovie.id)}
@@ -202,7 +423,48 @@ export default function HomeScreen() {
                   </Text>
                 </View>
               )}
+              <RerollButton
+                disabled={isRerollingFavorite || topGenres.length === 0}
+                isLoading={isRerollingFavorite}
+                onPress={() => void rerollFavoriteRecommendation()}
+              />
             </View>
+
+            <View style={styles.section}>
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>Escolha fora da curva</Text>
+              </View>
+
+              {unexpectedRecommendation ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => openMovieDetails(unexpectedRecommendation.movieId)}
+                  style={({ pressed }) => [styles.dailyCard, pressed && styles.pressed]}
+                >
+                  <View style={styles.dailyTextContent}>
+                    <AiRecommendationBadge />
+                    <Text style={styles.compatibilityBadge}>
+                      {unexpectedRecommendation.compatibilityScore}% a sua cara
+                    </Text>
+                    <Text style={styles.dailyTitle}>{unexpectedRecommendation.title}</Text>
+                    <Text style={styles.dailyMeta}>{unexpectedRecommendation.year}</Text>
+                    <Text style={styles.dailyReason}>{unexpectedRecommendation.reason}</Text>
+                  </View>
+                </Pressable>
+              ) : (
+                <View style={styles.unavailableCard}>
+                  <Text style={styles.unavailableText}>
+                    Nenhuma recomendação fora da curva disponível.
+                  </Text>
+                </View>
+              )}
+              <RerollButton
+                disabled={isRerollingOutsideBubble || topGenres.length === 0}
+                isLoading={isRerollingOutsideBubble}
+                onPress={() => void rerollOutsideBubbleMovie()}
+              />
+            </View>
+
 
             <View style={styles.section}>
               <View style={styles.sectionHeader}>
@@ -398,6 +660,62 @@ const styles = StyleSheet.create({
   sectionAction: {
     color: '#E95A61',
     fontSize: theme.fontSizes.small,
+    fontWeight: theme.fontWeights.semiBold,
+  },
+  aiBadge: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    marginBottom: theme.spacing.sm,
+  },
+  aiBadgeText: {
+    color: theme.colors.creamMuted,
+    fontSize: theme.fontSizes.caption,
+    fontWeight: theme.fontWeights.semiBold,
+  },
+  rerollButton: {
+    alignSelf: 'flex-end',
+    marginHorizontal: theme.spacing.xxl,
+    marginTop: theme.spacing.sm,
+    borderRadius: theme.radii.round,
+    borderWidth: 1,
+    borderColor: theme.colors.warmBorder,
+    backgroundColor: theme.colors.warmSurface,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+  },
+  rerollButtonDisabled: {
+    opacity: 0.55,
+  },
+  rerollButtonText: {
+    color: theme.colors.text,
+    fontSize: theme.fontSizes.small,
+    fontWeight: theme.fontWeights.semiBold,
+  },
+  genreRow: {
+    marginHorizontal: theme.spacing.xxl,
+    marginBottom: theme.spacing.sm,
+    borderRadius: theme.radii.md,
+    borderWidth: 1,
+    borderColor: theme.colors.warmBorder,
+    backgroundColor: theme.colors.warmSurface,
+    paddingHorizontal: theme.spacing.lg,
+    paddingVertical: theme.spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  genreName: {
+    color: theme.colors.text,
+    fontSize: theme.fontSizes.body,
+  },
+  genreCount: {
+    color: theme.colors.primary,
+    fontSize: theme.fontSizes.body,
     fontWeight: theme.fontWeights.semiBold,
   },
   dailyCard: {

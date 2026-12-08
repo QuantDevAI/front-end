@@ -1,9 +1,15 @@
 import { AppBottomNav } from '@/components/navigation/AppBottomNav';
+import { useProfilePhoto } from '@/hooks/useProfilePhoto';
+import { authService } from '@/services/auth.service';
 import { dashboardService } from '@/services/dashboard.service';
 import { notificationsService } from '@/services/notifications.service';
+import { pipocaiService } from '@/services/pipocai.service';
+import { showProfilePhotoMenu } from '@/services/profile-photo.service';
 import { profileService } from '@/services/profile.service';
 import { theme } from '@/theme';
+import { formatHistoryMeta, formatIsoDate, formatRating } from '@/utils/dashboard';
 import { MaterialIcons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -17,11 +23,6 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useProfilePhoto } from '@/hooks/useProfilePhoto';
-import { showProfilePhotoMenu } from '@/services/profile-photo.service';
-import { Image } from 'expo-image';
-import { formatHistoryMeta, formatIsoDate, formatRating } from '@/utils/dashboard';
-import { authService } from '@/services/auth.service';
 
 function formatMinutesAsHours(totalMinutes: number) {
   const hours = Math.floor(totalMinutes / 60);
@@ -36,6 +37,7 @@ function formatMinutesAsHours(totalMinutes: number) {
 
 export default function ProfileScreen() {
   const [bioInput, setBioInput] = useState('');
+  const [aiProfileDescription, setAiProfileDescription] = useState<string | null>(null);
   const [dashboardData, setDashboardData] = useState<Awaited<
     ReturnType<typeof dashboardService.getDashboard>
   > | null>(null);
@@ -77,8 +79,28 @@ export default function ProfileScreen() {
 
       if (dashboardResult.status === 'fulfilled') {
         setDashboardData(dashboardResult.value);
+
+        const favoriteGenres = [...dashboardResult.value.topGenres]
+          .sort((first, second) => second.count - first.count)
+          .slice(0, 3)
+          .map(({ genre }) => genre);
+
+        if (favoriteGenres.length > 0) {
+          try {
+            const description = await pipocaiService.getProfileDescription({
+              genres: favoriteGenres,
+            });
+            setAiProfileDescription(description);
+          } catch {
+            setAiProfileDescription(null);
+            warnings.push('Descrição do perfil por IA indisponível no momento.');
+          }
+        } else {
+          setAiProfileDescription(null);
+        }
       } else {
         setDashboardData(null);
+        setAiProfileDescription(null);
         warnings.push('Dashboard indisponível no momento.');
       }
 
@@ -253,6 +275,19 @@ export default function ProfileScreen() {
                     {profileData ? (isEditing ? 'Cancelar' : 'Editar') : 'Indisponível'}
                   </Text>
                 </Pressable>
+              </View>
+
+              <View style={styles.aiDescriptionCard}>
+                <View style={styles.aiDescriptionHeader}>
+                  <MaterialIcons color={theme.colors.primary} name="auto-awesome" size={17} />
+                  <Text style={styles.aiDescriptionTitle}>Descrição do perfil por IA</Text>
+                </View>
+                <Text style={styles.aiDescriptionText}>
+                  {aiProfileDescription ??
+                    (dashboardTopGenres.length
+                      ? 'Descrição indisponível no momento.'
+                      : 'Assista a alguns filmes para gerar sua descrição.')}
+                </Text>
               </View>
 
               <Text style={styles.fieldLabel}>Nome</Text>
@@ -595,6 +630,29 @@ const styles = StyleSheet.create({
   },
   fieldValue: {
     color: theme.colors.text,
+    fontSize: theme.fontSizes.body,
+    lineHeight: 20,
+  },
+  aiDescriptionCard: {
+    borderRadius: theme.radii.md,
+    borderWidth: 1,
+    borderColor: theme.colors.warmBorder,
+    backgroundColor: theme.colors.prototypeSurface,
+    padding: theme.spacing.md,
+    gap: theme.spacing.sm,
+  },
+  aiDescriptionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+  },
+  aiDescriptionTitle: {
+    color: theme.colors.text,
+    fontSize: theme.fontSizes.small,
+    fontWeight: theme.fontWeights.semiBold,
+  },
+  aiDescriptionText: {
+    color: theme.colors.creamMuted,
     fontSize: theme.fontSizes.body,
     lineHeight: 20,
   },

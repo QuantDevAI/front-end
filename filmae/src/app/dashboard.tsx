@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { formatRating } from '@/utils/dashboard';
-import type { DashboardKpis } from '@/types/dashboard';
+import type { DashboardGenreInsight, DashboardKpis } from '@/types/dashboard';
 import { genreColor, kpiColor, ratingColor } from '@/utils/intensity';
 
 function formatMinutesAsHours(totalMinutes: number) {
@@ -27,14 +27,28 @@ export default function DashboardScreen() {
   > | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [topGenres, setTopGenres] = useState<DashboardGenreInsight[]>([]);
 
   const loadDashboard = useCallback(async () => {
     setIsLoading(true);
     setErrorMessage(null);
 
     try {
+      setTopGenres(await dashboardService.getCachedTopGenres());
+    } catch (error: unknown) {
+      console.error('Não foi possível acessar os gêneros salvos da dashboard:', error);
+    }
+
+    try {
       const result = await dashboardService.getDashboard();
       setDashboardData(result);
+      setTopGenres(result.topGenres);
+
+      try {
+        await dashboardService.saveTopGenres(result.topGenres);
+      } catch (error: unknown) {
+        console.error('Não foi possível salvar os gêneros da dashboard:', error);
+      }
     } catch (error: unknown) {
       const message =
         error instanceof Error ? error.message : 'Não foi possível carregar seu dashboard.';
@@ -77,7 +91,6 @@ export default function DashboardScreen() {
       card('Na watchlist', 'watchlistCount'),
     ];
   }, [dashboardData]);
-  const topGenres = dashboardData?.topGenres ?? [];
   const maxGenreCount = Math.max(0, ...topGenres.map((genre) => genre.count));
   const topRated = dashboardData?.topRated ?? [];
 
